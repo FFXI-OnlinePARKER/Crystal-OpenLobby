@@ -70,13 +70,17 @@ void smap_mark_frame_enqueued();
     if "#include <atomic>" not in cpp_txt:
         cpp_txt = "#include <atomic>\n" + cpp_txt
 
-    helper_impl = f"""
-namespace
-{{
-\tstd::atomic<bool> g_smap_frame_drip_pending{{false}};
-\tstd::atomic<bool> g_smap_rx_irq_in_flight{{false}};
-}}
+    atomic_state = """namespace
+{
+\tstd::atomic<bool> g_smap_frame_drip_pending{false};
+\tstd::atomic<bool> g_smap_rx_irq_in_flight{false};
+}
+"""
+    if "g_smap_frame_drip_pending" not in cpp_txt:
+        include_end = cpp_txt.index("#include <atomic>") + len("#include <atomic>")
+        cpp_txt = cpp_txt[:include_end] + "\n" + atomic_state + cpp_txt[include_end:]
 
+    helper_impl = f"""
 u32 smap_rx_free_bytes()
 {{
 \tconst u32 ring_size = 16384;
