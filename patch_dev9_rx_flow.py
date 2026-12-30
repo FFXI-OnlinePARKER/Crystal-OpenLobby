@@ -104,7 +104,7 @@ void smap_mark_frame_enqueued()
 """
 
     dma_read_pattern = re.compile(
-        r"(void\s+(?:CALLBACK\s+)?DEV9readDMA8Mem\s*\([^)]*\)\s*\{)",
+        r"(void\s+(?:CALLBACK\s+)?(?:DEV9readDMA8Mem|smap_readDMA8Mem)\s*\([^)]*\)\s*\{)",
         re.MULTILINE,
     )
     dma_release = (
@@ -161,19 +161,34 @@ def patch_sockets(sockets_cpp: Path, smap_h: Path) -> None:
     if count == 0:
         raise RuntimeError("Could not find bool SocketAdapter::recv(...) in sockets.cpp")
 
-    recv_start = new_txt.find("SocketAdapter::recv")
+    recv_start = new_txt.find("bool SocketAdapter::recv")
     if recv_start != -1:
+        recv_end = new_txt.find("\nbool SocketAdapter::send", recv_start)
+        if recv_end == -1:
+            recv_end = len(new_txt)
         head = new_txt[:recv_start]
-        body = new_txt[recv_start:]
-        body, ret_cnt = re.subn(
+        recv_body = new_txt[recv_start:recv_end]
+        tail = new_txt[recv_end:]
+        recv_body = recv_body.replace(
+            "if (NetAdapter::recv(pkt))\n\t\treturn true;",
+            "__SMAP_MARKED_NET_ADAPTER_RECV__",
+        )
+        recv_body, ret_cnt = re.subn(
             r"\breturn\s+true\s*;",
-            "smap_mark_frame_enqueued();\n\t\treturn true;",
-            body,
-            count=1,
+            "smap_mark_frame_enqueued();\n\t\t\treturn true;",
+            recv_body,
+        )
+        recv_body = recv_body.replace(
+            "__SMAP_MARKED_NET_ADAPTER_RECV__",
+            "if (NetAdapter::recv(pkt))\n"
+            "\t\t{\n"
+            "\t\t\tsmap_mark_frame_enqueued();\n"
+            "\t\t\treturn true;\n"
+            "\t\t}",
         )
         if ret_cnt:
-            new_txt = head + body
-            print("[PATCHED] sockets.cpp: armed single-frame drip on SocketAdapter::recv() success")
+            new_txt = head + recv_body + tail
+            print(f"[PATCHED] sockets.cpp: armed single-frame drip on {ret_cnt} recv success return(s)")
 
     sock_create = re.compile(r"(socket\s*\(\s*AF_INET\s*,\s*SOCK_STREAM\s*,[^;]+;)")
     sock_opts = (
